@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+import json
+import os
+import sys
+import time
+from datetime import datetime
+from http.server import HTTPServer, BaseHTTPRequestHandler
+import feedparser
+
+PORT = int(os.environ.get("NEWS_PORT", "9093"))
+
+NEWS_FEEDS = [
+    "http://feeds.bbci.co.uk/news/rss.xml",
+    "http://rss.cnn.com/rss/edition.rss",
+    "https://feeds.a.dj.com/rss/RSSWorldNews.xml",
+    "https://www.npr.org/rss/rss.php?id=1001",
+]
+
+def fetch_news():
+    items = []
+    for url in NEWS_FEEDS:
+        try:
+            feed = feedparser.parse(url)
+            for entry in feed.entries[:3]:
+                items.append({
+                    "title": entry.get("title", ""),
+                    "link": entry.get("link", ""),
+                    "published": entry.get("published", ""),
+                    "source": feed.feed.get("title", url.split("/")[2] if "/" in url else url),
+                })
+        except Exception:
+            pass
+    items.sort(key=lambda x: x["published"], reverse=True)
+    return items[:20]
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        path = self.path
+
+        if path == "/api/health":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "status": "ok", "service": "news-dashboard",
+                "port": PORT, "time": datetime.now().isoformat(),
+            }).encode())
+            return
+
+        if path == "/api/news":
+            news_items = fetch_news()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({
+                "items": news_items, "count": len(news_items),
+                "time": datetime.now().isoformat(),
+            }).encode())
+            return
+
+        if path in ("/", "/news-aggregator.html"):
+            try:
+                script_dir = os.path.dirname(os.path.abspath(__file__))
+                html_path = os.path.join(script_dir, "news-dashboard.html")
+                with open(html_path, "rb") as f:
+                    content = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(content)
+            except Exception as e:
+                self.send_response(500)
+                self.send_header("Content-Type", "text/plain")
+                self.end_headers()
+                self.wfile.write(f"Error: {e}".encode())
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+def run():
+    server = HTTPServer(("", PORT), Handler)
+    print(f"News dashboard server running on port {PORT}")
+    server.serve_forever()
+
+if __name__ == "__main__":
+    run()
